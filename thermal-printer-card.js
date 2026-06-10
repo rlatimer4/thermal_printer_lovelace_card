@@ -152,8 +152,7 @@ class ThermalPrinterCard extends HTMLElement {
         alignment: 'C',
         bold: false,
         underline: false,
-        inverse: false,
-        rotation: 0
+        inverse: false
       });
     }.bind(this));
     const resetBtn = this.createButton('🔄 Reset Usage', function() {
@@ -170,6 +169,52 @@ class ThermalPrinterCard extends HTMLElement {
     actionsRow2.appendChild(separatorBtn);
     actionsRow2.appendChild(resetBtn);
     actionsRow2.appendChild(testRotateBtn);
+
+    // Print Queue Section
+    const queueSection = document.createElement('div');
+    queueSection.style.margin = '16px 0';
+    queueSection.style.padding = '12px';
+    queueSection.style.background = 'var(--card-background-color)';
+    queueSection.style.border = '1px solid var(--divider-color)';
+    queueSection.style.borderRadius = '8px';
+
+    const queueTitle = document.createElement('div');
+    queueTitle.innerHTML = '🗂️ Print Queue';
+    queueTitle.style.fontWeight = 'bold';
+    queueTitle.style.marginBottom = '8px';
+
+    const queueStats = document.createElement('div');
+    queueStats.style.display = 'grid';
+    queueStats.style.gridTemplateColumns = '1fr 1fr 1fr';
+    queueStats.style.gap = '8px';
+    queueStats.style.fontSize = '14px';
+    queueStats.style.color = 'var(--secondary-text-color)';
+    queueStats.style.marginBottom = '8px';
+    queueStats.innerHTML =
+      '<div>Queued: <span id="queue-size">-</span></div>' +
+      '<div>Processed: <span id="queue-processed">-</span></div>' +
+      '<div>Dropped: <span id="queue-dropped">-</span></div>';
+
+    const queueButtons = document.createElement('div');
+    queueButtons.style.display = 'flex';
+    queueButtons.style.gap = '8px';
+    queueButtons.style.flexWrap = 'wrap';
+
+    const processQueueBtn = this.createButton('▶️ Process Now', 'process_queue');
+    const flushQueueBtn = this.createButton('📤 Flush Queue', 'flush_queue');
+    const clearQueueBtn = this.createButton('🗑️ Clear Queue', function() {
+      if (confirm('Discard all pending print jobs?')) {
+        this.callService('clear_queue');
+      }
+    }.bind(this));
+
+    queueButtons.appendChild(processQueueBtn);
+    queueButtons.appendChild(flushQueueBtn);
+    queueButtons.appendChild(clearQueueBtn);
+
+    queueSection.appendChild(queueTitle);
+    queueSection.appendChild(queueStats);
+    queueSection.appendChild(queueButtons);
 
     // Text Printing Section
     const textSection = this.createCollapsibleSection('📝 Text Printing');
@@ -820,6 +865,7 @@ class ThermalPrinterCard extends HTMLElement {
     // Assembly
     content.appendChild(statusDiv);
     content.appendChild(usageSection);
+    content.appendChild(queueSection);
     content.appendChild(actionsTitle);
     content.appendChild(actionsRow1);
     content.appendChild(actionsRow2);
@@ -980,21 +1026,25 @@ class ThermalPrinterCard extends HTMLElement {
     return container;
   }
 
+  getDeviceName() {
+    // Explicit override wins; otherwise derive from the configured entity id
+    if (this._config.device_name) return this._config.device_name;
+
+    let deviceName = this._config.entity.split('.')[1];
+    deviceName = deviceName.replace(/_printer_wake$/, '');
+    deviceName = deviceName.replace(/_wake$/, '');
+    deviceName = deviceName.replace(/_power$/, '');
+    deviceName = deviceName.replace(/_paper_loaded$/, '');
+    return deviceName;
+  }
+
   callService(service, data) {
     if (!data) data = {};
-    
+
     try {
-      const entityParts = this._config.entity.split('.');
-      let deviceName = entityParts[1];
-      
-      deviceName = deviceName.replace(/_printer_wake$/, '');
-      deviceName = deviceName.replace(/_wake$/, '');
-      
-      const serviceName = deviceName + '_' + service;
-      
+      const serviceName = this.getDeviceName() + '_' + service;
       console.log('Calling service: esphome.' + serviceName, data);
       this._hass.callService('esphome', serviceName, data);
-      
     } catch (error) {
       console.error('Service call failed:', error);
       alert('Service call failed: ' + error.message);
@@ -1003,18 +1053,51 @@ class ThermalPrinterCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    
+
     if (!this._config || !this._config.entity) return;
 
-    // Update status
+    const deviceName = this.getDeviceName();
+
+    // Update status - prefer the paper binary sensor when available
     const statusText = this.shadowRoot.getElementById('status-text');
+    const statusDot = this.shadowRoot.getElementById('status-dot');
+    const paperSensor = hass.states[this._config.paper_sensor] ||
+      hass.states['binary_sensor.' + deviceName + '_paper_loaded'];
     const entity = hass.states[this._config.entity];
-    if (statusText && entity) {
-      statusText.innerHTML = entity.state === 'on' ? 'Ready' : 'Offline';
+
+    if (statusText) {
+      if (paperSensor) {
+        const hasPaper = paperSensor.state === 'on';
+        const offline = paperSensor.state === 'unavailable';
+        statusText.innerHTML = offline ? 'Offline' : (hasPaper ? 'Printer Ready' : 'Paper Out!');
+        if (statusDot) {
+          statusDot.style.background = offline
+            ? 'var(--disabled-text-color)'
+            : (hasPaper ? 'var(--success-color)' : 'var(--error-color)');
+        }
+      } else if (entity) {
+        statusText.innerHTML = entity.state === 'unavailable' ? 'Offline' : 'Ready';
+      }
+    }
+
+    // Update queue statistics
+    const queueMap = {
+      'queue-size': this._config.queue_sensor || 'sensor.' + deviceName + '_queue_size',
+      'queue-processed': this._config.jobs_processed_sensor || 'sensor.' + deviceName + '_total_jobs_processed',
+      'queue-dropped': this._config.jobs_dropped_sensor || 'sensor.' + deviceName + '_jobs_dropped'
+    };
+    for (const [elementId, entityId] of Object.entries(queueMap)) {
+      const sensor = hass.states[entityId];
+      const el = this.shadowRoot.getElementById(elementId);
+      if (el && sensor && sensor.state !== 'unavailable' && sensor.state !== 'unknown') {
+        el.innerHTML = sensor.state;
+      }
     }
 
     // Update usage if sensors exist
-    const usageSensor = hass.states[this._config.usage_sensor] || hass.states['sensor.thermal_printer_paper_usage_percent'];
+    const usageSensor = hass.states[this._config.usage_sensor] ||
+      hass.states['sensor.' + deviceName + '_paper_usage_percent'] ||
+      hass.states['sensor.thermal_printer_paper_usage_percent'];
     if (usageSensor) {
       const usageFill = this.shadowRoot.getElementById('usage-fill');
       const usageText = this.shadowRoot.getElementById('usage-text');
@@ -1024,13 +1107,17 @@ class ThermalPrinterCard extends HTMLElement {
       if (usageText) usageText.innerHTML = percentage.toFixed(1) + '%';
     }
 
-    const usageMmSensor = hass.states[this._config.usage_mm_sensor] || hass.states['sensor.thermal_printer_paper_usage_mm'];
+    const usageMmSensor = hass.states[this._config.usage_mm_sensor] ||
+      hass.states['sensor.' + deviceName + '_paper_usage_mm'] ||
+      hass.states['sensor.thermal_printer_paper_usage_mm'];
     if (usageMmSensor) {
       const usageMm = this.shadowRoot.getElementById('usage-mm');
       if (usageMm) usageMm.innerHTML = parseFloat(usageMmSensor.state).toFixed(1);
     }
 
-    const linesSensor = hass.states[this._config.lines_sensor] || hass.states['sensor.thermal_printer_lines_printed'];
+    const linesSensor = hass.states[this._config.lines_sensor] ||
+      hass.states['sensor.' + deviceName + '_lines_printed'] ||
+      hass.states['sensor.thermal_printer_lines_printed'];
     if (linesSensor) {
       const linesPrinted = this.shadowRoot.getElementById('lines-printed');
       if (linesPrinted) linesPrinted.innerHTML = linesSensor.state;
