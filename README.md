@@ -91,7 +91,7 @@ A comprehensive custom Lovelace card for controlling ESPHome thermal printers in
 
 ```yaml
 type: custom:thermal-printer-card
-entity: switch.thermal_printer_printer_wake
+entity: binary_sensor.thermal_printer_paper_loaded
 title: "Kitchen Printer"
 ```
 
@@ -99,28 +99,36 @@ title: "Kitchen Printer"
 
 ```yaml
 type: custom:thermal-printer-card
-entity: switch.thermal_printer_printer_wake
+entity: binary_sensor.thermal_printer_paper_loaded
 title: "Thermal Printer Control"
+device_name: thermal_printer
 paper_sensor: binary_sensor.thermal_printer_paper_loaded
 paper_text_sensor: text_sensor.thermal_printer_paper_status  
 usage_sensor: sensor.thermal_printer_paper_usage_percent
 usage_mm_sensor: sensor.thermal_printer_paper_usage_mm
 lines_sensor: sensor.thermal_printer_lines_printed
 chars_sensor: sensor.thermal_printer_characters_printed
+queue_sensor: sensor.thermal_printer_queue_size
+jobs_processed_sensor: sensor.thermal_printer_total_jobs_processed
+jobs_dropped_sensor: sensor.thermal_printer_jobs_dropped
 ```
 
 ### Configuration Options
 
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `entity` | Yes | - | Main printer entity (usually switch) |
+| `entity` | Yes | - | Any entity of the printer device (used to derive the service prefix) |
 | `title` | No | "Thermal Printer" | Card header title |
+| `device_name` | No | Derived from `entity` | ESPHome device name used as the service prefix (`esphome.<device_name>_print_text`) |
 | `paper_sensor` | No | Auto-detected | Binary sensor for paper status |
 | `paper_text_sensor` | No | Auto-detected | Text sensor for paper status |
 | `usage_sensor` | No | Auto-detected | Usage percentage sensor |
 | `usage_mm_sensor` | No | Auto-detected | Usage in mm sensor |  
 | `lines_sensor` | No | Auto-detected | Lines printed sensor |
 | `chars_sensor` | No | Auto-detected | Characters printed sensor |
+| `queue_sensor` | No | Auto-detected | Print queue size sensor |
+| `jobs_processed_sensor` | No | Auto-detected | Total jobs processed sensor |
+| `jobs_dropped_sensor` | No | Auto-detected | Jobs dropped sensor |
 
 ## ESPHome Integration Required
 
@@ -234,6 +242,17 @@ cd thermal-printer-card
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Changelog
+
+### v1.1.0 (2026-06-10)
+- Print Queue section: live queue size / processed / dropped stats with
+  Process Now, Flush Queue and Clear Queue buttons (matches the queue
+  services exposed by the thermal printer package)
+- Paper status now drives the header indicator (green = ready, red = paper
+  out, grey = offline) using the paper binary sensor
+- New `device_name` option to set the ESPHome service prefix explicitly
+- Sensor entities are auto-detected from the device name
+- Fixed: "Separator" button sent an unsupported `rotation` field, causing the
+  service call to be rejected by ESPHome
 
 ### v1.0.0 (2025-08-23)
 - Initial release
